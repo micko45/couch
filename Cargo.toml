@@ -1,0 +1,41 @@
+[workspace]
+members = [
+    "crates/couch-core",
+    "crates/couch-app",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+tokio = { version = "1.43", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "deflate", "stream"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", features = ["serde"] }
+url = "2.5"
+regex = "1.11"
+strsim = "0.11"
+quick-xml = "0.37"
+flate2 = "1.0"
+xz2 = "0.1"
+libc = "0.2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dirs = "5.0"
+uuid = { version = "1.11", features = ["v4"] }
+oo7 = { version = "0.4", default-features = false, features = ["tokio", "native_crypto"] }
+zbus = "5.3"
+futures-util = "0.3"
+gtk4 = { version = "0.9", features = ["v4_14"] }
+libadwaita = { version = "0.7", features = ["v1_5"] }
+proptest = "1.6"
+wiremock = "0.6"
+tempfile = "3.15"

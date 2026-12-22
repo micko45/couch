@@ -1,0 +1,58 @@
+app-id: io.github.couch_iptv.Couch
+runtime: org.gnome.Platform
+runtime-version: '46'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: couch
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  - --device=dri
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.secrets
+  - --system-talk-name=org.freedesktop.login1
+  - --filesystem=xdg-videos:create
+
+modules:
+  - name: ffmpeg
+    config-opts:
+      - --enable-shared
+      - --disable-static
+      - --enable-gpl
+      - --enable-vaapi
+      - --disable-doc
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-6.1.2.tar.xz
+        sha256: 3b624649725ecdc565c903ca6643d41f33bd49239922e45c9b1442c63dca4e38
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dvaapi=enabled
+      - -Dpipewire=enabled
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.37.0.tar.gz
+        sha256: 1d2d4adbaf048a2fa6ee134575032c4b2dad9a7efafd5b3e69b88db935afaddf
+
+  - name: couch
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/couch/cargo
+    build-commands:
+      - cargo build --release --bin couch
+      - install -Dm755 target/release/couch /app/bin/couch
+      - install -Dm644 packaging/io.github.couch_iptv.Couch.desktop /app/share/applications/io.github.couch_iptv.Couch.desktop
+      - install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.couch_iptv.Couch.svg /app/share/icons/hicolor/scalable/apps/io.github.couch_iptv.Couch.svg
+    sources:
+      - type: dir
+        path: ..

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Couch
+GenericName=IPTV Player
+Comment=Native Linux IPTV player and DVR for desktop and TV use
+Exec=couch %u
+Icon=io.github.couch_iptv.Couch
+Terminal=false
+Categories=AudioVideo;Video;TV;Player;GTK;
+Keywords=IPTV;TV;M3U;Xtream;EPG;DVR;mpv;
+StartupNotify=true
+StartupWMClass=io.github.couch_iptv.Couch
+MimeType=audio/x-mpegurl;application/vnd.apple.mpegurl;

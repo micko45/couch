@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="100%" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#241f31"/>
+      <stop offset="100%" stop-color="#12101a"/>
+    </linearGradient>
+    <linearGradient id="play" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#62a0ea"/>
+      <stop offset="100%" stop-color="#99c1f1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Adwaita app tile -->
+  <rect x="8" y="8" width="112" height="112" rx="26" ry="26" fill="url(#bg)"/>
+
+  <!-- Subtle bottom bevel -->
+  <rect x="8" y="100" width="112" height="20" rx="16" ry="16" fill="#1a5fb4" opacity="0.35"/>
+
+  <!-- Modern TV bezel -->
+  <rect x="20" y="24" width="88" height="62" rx="12" ry="12" fill="url(#screen)" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2.5"/>
+
+  <!-- Play triangle inside TV -->
+  <path d="M55 41 L55 69 L79 55 Z" fill="url(#play)"/>
+
+  <!-- Live red status dot -->
+  <circle cx="96" cy="36" r="4" fill="#e01b24"/>
+
+  <!-- Minimalist couch / TV stand silhouette -->
+  <rect x="44" y="92" width="40" height="7" rx="3.5" fill="#ffffff" fill-opacity="0.92"/>
+  <rect x="30" y="96" width="10" height="12" rx="4" fill="#ffffff" fill-opacity="0.82"/>
+  <rect x="88" y="96" width="10" height="12" rx="4" fill="#ffffff" fill-opacity="0.82"/>
+  <rect x="34" y="101" width="60" height="7" rx="3.5" fill="#ffffff" fill-opacity="0.92"/>
+</svg>

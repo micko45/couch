@@ -1,0 +1,25 @@
+[package]
+name = "couch-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "couch"
+path = "src/main.rs"
+
+[dependencies]
+couch-core = { path = "../couch-core" }
+anyhow.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true
+libc.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+reqwest.workspace = true
