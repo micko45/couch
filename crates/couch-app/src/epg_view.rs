@@ -427,7 +427,9 @@ pub fn open_epg_guide(
         let win_gp = win.clone();
         let slot_close = slot.clone();
         win.connect_close_request(move |_| {
-            *slot_close.borrow_mut() = None;
+            if let Ok(mut g) = slot_close.try_borrow_mut() {
+                *g = None;
+            }
             gtk4::glib::Propagation::Proceed
         });
 
@@ -487,7 +489,9 @@ pub fn open_epg_guide(
                         rows.get(focused_idx_gp.get()).map(|r| r.0.clone())
                     };
                     if let Some(ch) = ch_opt {
-                        *slot_for_close.borrow_mut() = None;
+                        if let Ok(mut g) = slot_for_close.try_borrow_mut() {
+                            *g = None;
+                        }
                         on_play_gp(ch);
                         win_gp.close();
                     }
@@ -524,7 +528,9 @@ pub fn open_epg_guide(
                     }
                 }
                 GamepadAction::Back | GamepadAction::Guide => {
-                    *slot_for_close.borrow_mut() = None;
+                    if let Ok(mut g) = slot_for_close.try_borrow_mut() {
+                        *g = None;
+                    }
                     win_gp.close();
                 }
                 _ => {}

@@ -1948,9 +1948,11 @@ fn build_main_window(
         glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
             while let Ok(act) = gp_rx.try_recv() {
                 // If an overlay (like EPG Guide) is open, route gamepad input straight to it!
-                if let Some(overlay_cb) = gamepad_overlay_gp.borrow().clone() {
+                // Bind outside `if let` so the RefCell borrow is dropped BEFORE invoking the callback.
+                let overlay_cb = gamepad_overlay_gp.borrow().clone();
+                if let Some(cb) = overlay_cb {
                     if !matches!(act, GamepadAction::Connected | GamepadAction::Disconnected) {
-                        overlay_cb(act);
+                        cb(act);
                         continue;
                     }
                 }
