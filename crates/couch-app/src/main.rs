@@ -168,6 +168,7 @@ fn build_main_window(
     let frozen_ticks = Rc::new(Cell::new(0u32));
     let reconnect_banner_msg: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let active_mpv_rec: Rc<RefCell<Option<Recording>>> = Rc::new(RefCell::new(None));
+    let gamepad_overlay: epg_view::GamepadOverlaySlot = Rc::new(RefCell::new(None));
 
     // Root stack switches between "browse" and "player"
     let root_stack = gtk4::Stack::new();
@@ -453,10 +454,13 @@ fn build_main_window(
     stall_banner.append(&stall_text_box);
     player_overlay.add_overlay(&stall_banner);
 
-    let osd_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    let osd_bar = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
     osd_bar.add_css_class("player-osd");
     osd_bar.set_valign(gtk4::Align::End);
     osd_bar.set_hexpand(true);
+
+    let osd_controls_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    osd_controls_row.set_hexpand(true);
 
     let osd_back_btn = gtk4::Button::builder()
         .icon_name("go-previous-symbolic")
@@ -518,16 +522,26 @@ fn build_main_window(
         .tooltip_text("Fullscreen (F / F11)")
         .build();
 
-    osd_bar.append(&osd_back_btn);
-    osd_bar.append(&osd_title_box);
-    osd_bar.append(&osd_codec_badge);
-    osd_bar.append(&osd_epg_btn);
-    osd_bar.append(&osd_rec_btn);
-    osd_bar.append(&osd_audio_btn);
-    osd_bar.append(&osd_sub_btn);
-    osd_bar.append(&osd_mute_btn);
-    osd_bar.append(&osd_vol_scale);
-    osd_bar.append(&osd_fs_btn);
+    osd_controls_row.append(&osd_back_btn);
+    osd_controls_row.append(&osd_title_box);
+    osd_controls_row.append(&osd_codec_badge);
+    osd_controls_row.append(&osd_epg_btn);
+    osd_controls_row.append(&osd_rec_btn);
+    osd_controls_row.append(&osd_audio_btn);
+    osd_controls_row.append(&osd_sub_btn);
+    osd_controls_row.append(&osd_mute_btn);
+    osd_controls_row.append(&osd_vol_scale);
+    osd_controls_row.append(&osd_fs_btn);
+    osd_bar.append(&osd_controls_row);
+
+    // Compact Xbox controller hints inside Player OSD
+    let player_xb_hint = gtk4::Label::new(Some(
+        "🎮  [A] Select/Pause   [B] Back   [X] EPG Guide   [Y] Record   [◀/▶] Controls   [▲/▼ or LT/RT] Volume   [LB/RB] Prev/Next Ch   [View] OSD",
+    ));
+    player_xb_hint.set_xalign(0.0);
+    player_xb_hint.add_css_class("dim-label");
+    player_xb_hint.set_visible(false);
+    osd_bar.append(&player_xb_hint);
 
     player_overlay.add_overlay(&osd_bar);
     root_stack.add_named(&player_overlay, Some("player"));
@@ -1072,6 +1086,7 @@ fn build_main_window(
         let play_channel = play_channel.clone();
         let refresh_all = refresh_all.clone();
         let window = window.clone();
+        let gamepad_overlay = gamepad_overlay.clone();
 
         factory.connect_bind(move |_, list_item| {
             let Some(item) = list_item.downcast_ref::<gtk4::ListItem>() else {
@@ -1162,6 +1177,7 @@ fn build_main_window(
                 let refresh_all = refresh_all.clone();
                 let ch_group = ch.display_group.clone();
                 let pop_c = pop.clone();
+                let gp_ov = gamepad_overlay.clone();
                 m_epg.connect_clicked(move |_| {
                     pop_c.popdown();
                     epg_view::open_epg_guide(
@@ -1170,6 +1186,7 @@ fn build_main_window(
                         Some(ch_group.clone()),
                         play.clone(),
                         refresh_all.clone(),
+                        Some(gp_ov.clone()),
                     );
                 });
             }
@@ -1320,6 +1337,7 @@ fn build_main_window(
         let play_channel = play_channel.clone();
         let refresh_all = refresh_all.clone();
         let menu_popover = menu_popover.clone();
+        let gp_ov = gamepad_overlay.clone();
         let open_epg = Rc::new(move || {
             menu_popover.popdown();
             epg_view::open_epg_guide(
@@ -1328,6 +1346,7 @@ fn build_main_window(
                 selected_category.borrow().clone(),
                 play_channel.clone(),
                 refresh_all.clone(),
+                Some(gp_ov.clone()),
             );
         });
         let oe1 = open_epg.clone();
@@ -1364,7 +1383,7 @@ fn build_main_window(
         let selected_category = selected_category.clone();
         let play_channel = play_channel.clone();
         let refresh_all = refresh_all.clone();
-        let bp_top_btn_key = bp_top_btn.clone();
+        let gp_ov = gamepad_overlay.clone();
         osd_epg_btn.connect_clicked(move |_| {
             let init_cat = current_channel
                 .borrow()
@@ -1377,6 +1396,7 @@ fn build_main_window(
                 init_cat,
                 play_channel.clone(),
                 refresh_all.clone(),
+                Some(gp_ov.clone()),
             );
         });
     }
@@ -1468,6 +1488,7 @@ fn build_main_window(
         let play_channel = play_channel.clone();
         let refresh_all = refresh_all.clone();
         let bp_top_btn_key = bp_top_btn.clone();
+        let gp_ov_key = gamepad_overlay.clone();
 
         key_ctrl.connect_key_pressed(move |_, key, _, _| {
             let in_player = root_stack.visible_child_name().as_deref() == Some("player");
@@ -1488,6 +1509,7 @@ fn build_main_window(
                         init_cat,
                         play_channel.clone(),
                         refresh_all.clone(),
+                        Some(gp_ov_key.clone()),
                     );
                     return glib::Propagation::Stop;
                 }
@@ -1870,6 +1892,19 @@ fn build_main_window(
         let osd_bar_gp = osd_bar.clone();
         let osd_visible_until_gp = osd_visible_until.clone();
         let osd_vol_scale_gp = osd_vol_scale.clone();
+        let player_xb_hint_gp = player_xb_hint.clone();
+        let gamepad_overlay_gp = gamepad_overlay.clone();
+        let osd_buttons_gp = vec![
+            osd_back_btn.clone(),
+            osd_epg_btn.clone(),
+            osd_rec_btn.clone(),
+            osd_audio_btn.clone(),
+            osd_sub_btn.clone(),
+            osd_mute_btn.clone(),
+            osd_fs_btn.clone(),
+        ];
+        let osd_focus_idx = Rc::new(Cell::new(1usize)); // defaults to EPG Guide button
+        let osd_nav_active = Rc::new(Cell::new(false));
         let nav_tabs_gp = [
             tab_live.clone(),
             tab_series.clone(),
@@ -1912,6 +1947,32 @@ fn build_main_window(
 
         glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
             while let Ok(act) = gp_rx.try_recv() {
+                // If an overlay (like EPG Guide) is open, route gamepad input straight to it!
+                if let Some(overlay_cb) = gamepad_overlay_gp.borrow().clone() {
+                    if !matches!(act, GamepadAction::Connected | GamepadAction::Disconnected) {
+                        overlay_cb(act);
+                        continue;
+                    }
+                }
+
+                let reveal_osd = || {
+                    osd_bar_gp.set_visible(true);
+                    let now = chrono::Utc::now().timestamp();
+                    osd_visible_until_gp
+                        .set(now + ctx_gp.settings_snapshot().osd_hide_secs.max(5) as i64);
+                };
+
+                let highlight_osd_btn = |idx: usize, active: bool| {
+                    for (i, b) in osd_buttons_gp.iter().enumerate() {
+                        if active && i == idx {
+                            b.add_css_class("bp-cat-focused");
+                            b.grab_focus();
+                        } else {
+                            b.remove_css_class("bp-cat-focused");
+                        }
+                    }
+                };
+
                 let in_player = root_stack_gp.visible_child_name().as_deref() == Some("player");
                 match act {
                     GamepadAction::Connected => {
@@ -1920,6 +1981,7 @@ fn build_main_window(
                         gamepad_status_lbl_gp.remove_css_class("dim-label");
                         gamepad_status_lbl_gp.add_css_class("gamepad-pill");
                         bp_hint_bar_gp.set_visible(true);
+                        player_xb_hint_gp.set_visible(true);
                         ctx_gp.log_info("USB Xbox controller connected");
                     }
                     GamepadAction::Disconnected => {
@@ -1928,13 +1990,39 @@ fn build_main_window(
                         gamepad_status_lbl_gp.remove_css_class("gamepad-pill");
                         gamepad_status_lbl_gp.add_css_class("dim-label");
                         bp_hint_bar_gp.set_visible(big_picture_active_gp.get());
+                        player_xb_hint_gp.set_visible(big_picture_active_gp.get());
                         ctx_gp.log_info("USB Xbox controller disconnected");
                     }
                     GamepadAction::BigPicture => {
                         bp_btn_gp.set_active(!bp_btn_gp.is_active());
                     }
                     GamepadAction::Up | GamepadAction::Down | GamepadAction::Left | GamepadAction::Right => {
-                        if !in_player {
+                        if in_player {
+                            match act {
+                                GamepadAction::Left | GamepadAction::Right => {
+                                    reveal_osd();
+                                    let len = osd_buttons_gp.len();
+                                    let cur = osd_focus_idx.get();
+                                    let next = if !osd_nav_active.get() {
+                                        osd_nav_active.set(true);
+                                        cur
+                                    } else if act == GamepadAction::Left {
+                                        (cur + len - 1) % len
+                                    } else {
+                                        (cur + 1) % len
+                                    };
+                                    osd_focus_idx.set(next);
+                                    highlight_osd_btn(next, true);
+                                }
+                                GamepadAction::Up | GamepadAction::Down => {
+                                    let delta = if act == GamepadAction::Up { 10.0 } else { -10.0 };
+                                    let new_v = (osd_vol_scale_gp.value() + delta).clamp(0.0, 200.0);
+                                    osd_vol_scale_gp.set_value(new_v);
+                                    reveal_osd();
+                                }
+                                _ => {}
+                            }
+                        } else {
                             if focus_in_categories.get() {
                                 // Navigate the left Categories sidebar
                                 let mut row_count = 0i32;
@@ -2011,7 +2099,16 @@ fn build_main_window(
                     }
                     GamepadAction::Select => {
                         if in_player {
-                            mpv_gp.toggle_pause();
+                            if osd_bar_gp.is_visible() && osd_nav_active.get() {
+                                let idx = osd_focus_idx.get();
+                                if let Some(btn) = osd_buttons_gp.get(idx) {
+                                    btn.emit_clicked();
+                                }
+                                reveal_osd();
+                            } else {
+                                mpv_gp.toggle_pause();
+                                reveal_osd();
+                            }
                         } else if focus_in_categories.get() {
                             // Select the highlighted category and move focus into its channels
                             if let Some(row) = sidebar_list_gp.row_at_index(cat_focus_idx.get()) {
@@ -2049,6 +2146,8 @@ fn build_main_window(
                     }
                     GamepadAction::Back => {
                         if in_player {
+                            osd_nav_active.set(false);
+                            highlight_osd_btn(0, false);
                             finalize_rec_gp();
                             mpv_gp.stop();
                             root_stack_gp.set_visible_child_name("browse");
@@ -2081,11 +2180,13 @@ fn build_main_window(
                             init_cat,
                             play_channel_gp.clone(),
                             refresh_all_gp.clone(),
+                            Some(gamepad_overlay_gp.clone()),
                         );
                     }
                     GamepadAction::ActionY => {
                         if in_player {
                             toggle_rec_gp();
+                            reveal_osd();
                         } else {
                             let pos = selection_model_gp.selected();
                             if pos != gtk4::INVALID_LIST_POSITION {
@@ -2133,9 +2234,12 @@ fn build_main_window(
                             let vis = !osd_bar_gp.is_visible();
                             osd_bar_gp.set_visible(vis);
                             if vis {
-                                let now = chrono::Utc::now().timestamp();
-                                osd_visible_until_gp
-                                    .set(now + ctx_gp.settings_snapshot().osd_hide_secs as i64);
+                                osd_nav_active.set(true);
+                                highlight_osd_btn(osd_focus_idx.get(), true);
+                                reveal_osd();
+                            } else {
+                                osd_nav_active.set(false);
+                                highlight_osd_btn(0, false);
                             }
                         } else {
                             // Jump straight into/out of Categories sidebar with the View button

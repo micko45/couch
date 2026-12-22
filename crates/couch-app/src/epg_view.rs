@@ -5,6 +5,7 @@
 
 use crate::state::AppContext;
 use couch_core::epg::EpgMatcher;
+use couch_core::gamepad::GamepadAction;
 use couch_core::models::{Channel, ContentKind, EpgProgram};
 use gtk4::gdk;
 use gtk4::prelude::*;
@@ -16,12 +17,15 @@ use std::rc::Rc;
 const WINDOW_HOURS: i64 = 4;
 const STEP_HOURS: i64 = 3;
 
+pub type GamepadOverlaySlot = Rc<RefCell<Option<Rc<dyn Fn(GamepadAction)>>>>;
+
 pub fn open_epg_guide(
     parent: &adw::ApplicationWindow,
     ctx: AppContext,
     initial_category: Option<String>,
     on_play: Rc<dyn Fn(Channel)>,
     on_scheduled: Rc<dyn Fn()>,
+    gamepad_overlay: Option<GamepadOverlaySlot>,
 ) {
     let win = adw::Window::builder()
         .transient_for(parent)
@@ -96,6 +100,9 @@ pub fn open_epg_guide(
     let matcher = Rc::new(EpgMatcher::new(&epg_chans));
     let channels_rc = Rc::new(all_live_channels);
     let offset_hours = Rc::new(Cell::new(0i64));
+    let focused_row_idx = Rc::new(Cell::new(0usize));
+    let rendered_rows: Rc<RefCell<Vec<(Channel, Option<EpgProgram>, gtk4::Box)>>> =
+        Rc::new(RefCell::new(Vec::new()));
 
     let rows_box = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     rows_box.set_margin_top(12);
@@ -120,6 +127,8 @@ pub fn open_epg_guide(
         let channels_rc = channels_rc.clone();
         let selected_cat = selected_cat.clone();
         let offset_hours = offset_hours.clone();
+        let focused_row_idx = focused_row_idx.clone();
+        let rendered_rows = rendered_rows.clone();
         let rows_box = rows_box.clone();
         let range_lbl = range_lbl.clone();
         let search_entry = search_entry.clone();
@@ -132,6 +141,8 @@ pub fn open_epg_guide(
             while let Some(c) = rows_box.first_child() {
                 rows_box.remove(&c);
             }
+            rendered_rows.borrow_mut().clear();
+            focused_row_idx.set(0);
 
             let now = chrono::Utc::now().timestamp();
             let win_start = now + offset_hours.get() * 3600;
@@ -186,6 +197,13 @@ pub fn open_epg_guide(
 
                 let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
                 row_box.set_hexpand(true);
+                if rendered == 1 {
+                    row_box.add_css_class("bp-cat-focused");
+                }
+                let first_prog_for_dvr = progs.first().cloned();
+                rendered_rows
+                    .borrow_mut()
+                    .push((ch.clone(), first_prog_for_dvr, row_box.clone()));
 
                 // Fixed-width aligned channel button (230px)
                 let ch_lbl = gtk4::Label::builder()
@@ -402,6 +420,117 @@ pub fn open_epg_guide(
             *selected_cat.borrow_mut() = cat_names.get(idx).cloned().flatten();
             render();
         });
+    }
+
+    // Wire Xbox controller handler while EPG Guide is open
+    if let Some(slot) = gamepad_overlay {
+        let win_gp = win.clone();
+        let slot_close = slot.clone();
+        win.connect_close_request(move |_| {
+            *slot_close.borrow_mut() = None;
+            gtk4::glib::Propagation::Proceed
+        });
+
+        let rendered_rows_gp = rendered_rows.clone();
+        let focused_idx_gp = focused_row_idx.clone();
+        let scroller_gp = scroller.clone();
+        let prev_btn_gp = prev_btn.clone();
+        let next_btn_gp = next_btn.clone();
+        let cat_dropdown_gp = cat_dropdown.clone();
+        let cat_count = cat_labels.len() as u32;
+        let on_play_gp = on_play.clone();
+        let on_sched_gp = on_scheduled.clone();
+        let ctx_gp = ctx.clone();
+        let status_lbl_gp = status_lbl.clone();
+        let slot_for_close = slot.clone();
+
+        let handler: Rc<dyn Fn(GamepadAction)> = Rc::new(move |act| {
+            match act {
+                GamepadAction::Up | GamepadAction::Down => {
+                    let rows = rendered_rows_gp.borrow();
+                    if rows.is_empty() {
+                        return;
+                    }
+                    let cur = focused_idx_gp.get().min(rows.len() - 1);
+                    let next = if act == GamepadAction::Up {
+                        cur.saturating_sub(1)
+                    } else {
+                        (cur + 1).min(rows.len() - 1)
+                    };
+                    rows[cur].2.remove_css_class("bp-cat-focused");
+                    rows[next].2.add_css_class("bp-cat-focused");
+                    focused_idx_gp.set(next);
+                    let vadj = scroller_gp.vadjustment();
+                    let approx_y = (next as f64 / rows.len().max(1) as f64) * vadj.upper();
+                    let target = (approx_y - vadj.page_size() * 0.4)
+                        .clamp(0.0, (vadj.upper() - vadj.page_size()).max(0.0));
+                    vadj.set_value(target);
+                }
+                GamepadAction::Left => prev_btn_gp.emit_clicked(),
+                GamepadAction::Right => next_btn_gp.emit_clicked(),
+                GamepadAction::PrevTab => {
+                    if cat_count > 0 {
+                        let cur = cat_dropdown_gp.selected();
+                        let next = if cur == 0 { cat_count - 1 } else { cur - 1 };
+                        cat_dropdown_gp.set_selected(next);
+                    }
+                }
+                GamepadAction::NextTab => {
+                    if cat_count > 0 {
+                        let cur = cat_dropdown_gp.selected();
+                        cat_dropdown_gp.set_selected((cur + 1) % cat_count);
+                    }
+                }
+                GamepadAction::Select => {
+                    let ch_opt = {
+                        let rows = rendered_rows_gp.borrow();
+                        rows.get(focused_idx_gp.get()).map(|r| r.0.clone())
+                    };
+                    if let Some(ch) = ch_opt {
+                        *slot_for_close.borrow_mut() = None;
+                        on_play_gp(ch);
+                        win_gp.close();
+                    }
+                }
+                GamepadAction::ActionY => {
+                    let item = {
+                        let rows = rendered_rows_gp.borrow();
+                        rows.get(focused_idx_gp.get())
+                            .map(|r| (r.0.clone(), r.1.clone()))
+                    };
+                    if let Some((ch, Some(prog))) = item {
+                        let st = ctx_gp.settings_snapshot();
+                        match ctx_gp.recorder.schedule_recording(
+                            &ctx_gp.db,
+                            &st,
+                            &ch.id,
+                            &ch.display_name,
+                            &ch.url,
+                            &prog.title,
+                            prog.start_ts,
+                            prog.end_ts,
+                        ) {
+                            Ok(_) => {
+                                status_lbl_gp.set_text(&format!(
+                                    "Scheduled DVR: {} ({})",
+                                    prog.title, ch.display_name
+                                ));
+                                on_sched_gp();
+                            }
+                            Err(e) => {
+                                status_lbl_gp.set_text(&format!("Schedule failed: {}", e));
+                            }
+                        }
+                    }
+                }
+                GamepadAction::Back | GamepadAction::Guide => {
+                    *slot_for_close.borrow_mut() = None;
+                    win_gp.close();
+                }
+                _ => {}
+            }
+        });
+        *slot.borrow_mut() = Some(handler);
     }
 
     // Escape closes EPG window
