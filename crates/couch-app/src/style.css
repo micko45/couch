@@ -132,3 +132,60 @@
     border-color: @accent_color;
     background-color: alpha(@accent_bg_color, 0.14);
 }
+
+/* ---- Steam Big Picture / 10-Foot TV Mode ---- */
+
+.big-picture {
+    font-size: 1.2em;
+}
+
+.big-picture .pill-tab {
+    padding: 10px 24px;
+    font-size: 1.1em;
+}
+
+.big-picture .channel-card {
+    padding: 18px;
+    margin: 10px;
+    border-radius: 18px;
+    border-width: 2px;
+}
+
+.big-picture gridview > child:selected .channel-card,
+.big-picture button:focus,
+.big-picture .channel-card:focus-within {
+    border-color: @accent_color;
+    outline: 3px solid @accent_color;
+    box-shadow: 0 0 18px alpha(@accent_bg_color, 0.55);
+}
+
+.bp-hint-bar {
+    background-color: rgba(16, 18, 24, 0.94);
+    color: #ffffff;
+    padding: 10px 20px;
+    border-top: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.xb-btn {
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-weight: 800;
+    font-size: 0.85em;
+    color: #ffffff;
+}
+
+.xb-a { background-color: #2ec27e; }
+.xb-b { background-color: #e01b24; }
+.xb-x { background-color: #3584e4; }
+.xb-y { background-color: #e5a50a; color: #111111; }
+.xb-bumper { background-color: rgba(255, 255, 255, 0.2); }
+
+.gamepad-pill {
+    background-color: alpha(#2ec27e, 0.22);
+    color: #2ec27e;
+    border-radius: 999px;
+    padding: 3px 12px;
+    font-weight: 700;
+    font-size: 0.85em;
+}
+

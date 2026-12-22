@@ -5,6 +5,7 @@ mod settings_win;
 mod state;
 
 use couch_core::epg::EpgMatcher;
+use couch_core::gamepad::{spawn_xbox_gamepad_listener, GamepadAction};
 use couch_core::models::{Channel, ContentKind, Recording, RecordingStatus};
 use couch_core::player::ReconnectPolicy;
 use couch_core::system::spawn_resume_monitor;
@@ -42,6 +43,7 @@ fn main() -> glib::ExitCode {
 
     let args: Vec<String> = std::env::args().collect();
     let smoke_test = args.iter().any(|a| a == "--smoke-test");
+    let start_big_picture = args.iter().any(|a| a == "--big-picture");
 
     let app = adw::Application::builder()
         .application_id(APP_ID)
@@ -121,7 +123,7 @@ fn main() -> glib::ExitCode {
         });
         mpv_widget.set_muted(init_session.muted);
 
-        build_main_window(app, ctx, mpv_widget, smoke_test);
+        build_main_window(app, ctx, mpv_widget, smoke_test, start_big_picture);
     });
 
     app.run_with_args::<&str>(&[])
@@ -144,6 +146,7 @@ fn build_main_window(
     ctx: AppContext,
     mpv: MpvGlWidget,
     smoke_test: bool,
+    start_big_picture: bool,
 ) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -203,6 +206,12 @@ fn build_main_window(
         .build();
     epg_top_btn.add_css_class("pill-tab");
 
+    let bp_top_btn = gtk4::ToggleButton::builder()
+        .label("🎮 Big Picture")
+        .tooltip_text("Toggle Big Picture TV Mode (F10 or Xbox Start)")
+        .build();
+    bp_top_btn.add_css_class("pill-tab");
+
     // Live sync indicator in main header bar (visible even after closing Settings)
     let header_sync_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     header_sync_box.set_visible(false);
@@ -218,6 +227,7 @@ fn build_main_window(
     header.pack_start(&header_sync_box);
     header.set_title_widget(Some(&pill_box));
     header.pack_end(&menu_btn);
+    header.pack_end(&bp_top_btn);
     header.pack_end(&epg_top_btn);
     browse_root.append(&header);
 
@@ -362,6 +372,34 @@ fn build_main_window(
         .child(&recordings_list)
         .build();
     content_stack.add_named(&rec_scroll, Some("recordings"));
+
+    // Steam Big Picture-style bottom Xbox controller hint bar
+    let bp_hint_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 14);
+    bp_hint_bar.add_css_class("bp-hint-bar");
+    bp_hint_bar.set_visible(false);
+    let add_hint = |bar: &gtk4::Box, badge: &str, css: &str, text: &str| {
+        let item = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
+        let b = gtk4::Label::new(Some(badge));
+        b.add_css_class("xb-btn");
+        b.add_css_class(css);
+        let l = gtk4::Label::new(Some(text));
+        item.append(&b);
+        item.append(&l);
+        bar.append(&item);
+    };
+    add_hint(&bp_hint_bar, "A", "xb-a", "Watch");
+    add_hint(&bp_hint_bar, "B", "xb-b", "Back");
+    add_hint(&bp_hint_bar, "X", "xb-x", "EPG Guide");
+    add_hint(&bp_hint_bar, "Y", "xb-y", "Favorite / Rec");
+    add_hint(&bp_hint_bar, "LB / RB", "xb-bumper", "Switch Tab / Ch");
+    add_hint(&bp_hint_bar, "Start", "xb-bumper", "Big Picture");
+    let bp_spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    bp_spacer.set_hexpand(true);
+    let gamepad_status_lbl = gtk4::Label::new(Some("🎮 No Controller"));
+    gamepad_status_lbl.add_css_class("dim-label");
+    bp_hint_bar.append(&bp_spacer);
+    bp_hint_bar.append(&gamepad_status_lbl);
+    browse_root.append(&bp_hint_bar);
 
     root_stack.add_named(&browse_root, Some("browse"));
 
@@ -1325,6 +1363,7 @@ fn build_main_window(
         let selected_category = selected_category.clone();
         let play_channel = play_channel.clone();
         let refresh_all = refresh_all.clone();
+        let bp_top_btn_key = bp_top_btn.clone();
         osd_epg_btn.connect_clicked(move |_| {
             let init_cat = current_channel
                 .borrow()
@@ -1427,10 +1466,15 @@ fn build_main_window(
         let selected_category = selected_category.clone();
         let play_channel = play_channel.clone();
         let refresh_all = refresh_all.clone();
+        let bp_top_btn_key = bp_top_btn.clone();
 
         key_ctrl.connect_key_pressed(move |_, key, _, _| {
             let in_player = root_stack.visible_child_name().as_deref() == Some("player");
             match key {
+                gdk::Key::F10 => {
+                    bp_top_btn_key.set_active(!bp_top_btn_key.is_active());
+                    return glib::Propagation::Stop;
+                }
                 gdk::Key::g | gdk::Key::G => {
                     let init_cat = current_channel
                         .borrow()
@@ -1764,12 +1808,249 @@ fn build_main_window(
         }
     }
 
+    // ---- Big Picture TV Mode Toggle & USB Xbox Controller Listener ----
+    let big_picture_active = Rc::new(Cell::new(false));
+    let gamepad_connected = Rc::new(Cell::new(false));
+    {
+        let window_bp = window.clone();
+        let bp_hint_bar = bp_hint_bar.clone();
+        let big_picture_active = big_picture_active.clone();
+        let gamepad_connected = gamepad_connected.clone();
+        let grid_view_bp = grid_view.clone();
+        bp_top_btn.connect_toggled(move |btn| {
+            let on = btn.is_active();
+            big_picture_active.set(on);
+            if on {
+                window_bp.add_css_class("big-picture");
+                window_bp.fullscreen();
+                bp_hint_bar.set_visible(true);
+                grid_view_bp.set_max_columns(4);
+                grid_view_bp.grab_focus();
+            } else {
+                window_bp.remove_css_class("big-picture");
+                window_bp.unfullscreen();
+                bp_hint_bar.set_visible(gamepad_connected.get());
+                grid_view_bp.set_max_columns(6);
+            }
+        });
+    }
+    if start_big_picture && !smoke_test {
+        bp_top_btn.set_active(true);
+    }
+
+    let gamepad_stop = Arc::new(AtomicBool::new(false));
+    if !smoke_test {
+        let (gp_tx, gp_rx) = std::sync::mpsc::channel::<GamepadAction>();
+        spawn_xbox_gamepad_listener(gp_tx, gamepad_stop.clone());
+
+        let ctx_gp = ctx.clone();
+        let mpv_gp = mpv.clone();
+        let window_gp = window.clone();
+        let root_stack_gp = root_stack.clone();
+        let bp_btn_gp = bp_top_btn.clone();
+        let bp_hint_bar_gp = bp_hint_bar.clone();
+        let gamepad_status_lbl_gp = gamepad_status_lbl.clone();
+        let gamepad_connected_gp = gamepad_connected.clone();
+        let big_picture_active_gp = big_picture_active.clone();
+        let selection_model_gp = selection_model.clone();
+        let grid_store_gp = grid_store.clone();
+        let grid_view_gp = grid_view.clone();
+        let play_channel_gp = play_channel.clone();
+        let toggle_rec_gp = toggle_record_active.clone();
+        let finalize_rec_gp = finalize_mpv_rec.clone();
+        let visible_channels_gp = visible_channels.clone();
+        let current_channel_gp = current_channel.clone();
+        let selected_category_gp = selected_category.clone();
+        let refresh_all_gp = refresh_all.clone();
+        let refresh_browse_gp = refresh_browse.clone();
+        let cat_toggle_gp = cat_toggle_btn.clone();
+        let osd_bar_gp = osd_bar.clone();
+        let osd_visible_until_gp = osd_visible_until.clone();
+        let osd_vol_scale_gp = osd_vol_scale.clone();
+        let nav_tabs_gp = [
+            tab_live.clone(),
+            tab_series.clone(),
+            tab_movies.clone(),
+            tab_recordings.clone(),
+        ];
+        let active_tab_gp = active_tab.clone();
+
+        glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
+            while let Ok(act) = gp_rx.try_recv() {
+                let in_player = root_stack_gp.visible_child_name().as_deref() == Some("player");
+                match act {
+                    GamepadAction::Connected => {
+                        gamepad_connected_gp.set(true);
+                        gamepad_status_lbl_gp.set_text("🎮 Xbox Controller Connected");
+                        gamepad_status_lbl_gp.remove_css_class("dim-label");
+                        gamepad_status_lbl_gp.add_css_class("gamepad-pill");
+                        bp_hint_bar_gp.set_visible(true);
+                        ctx_gp.log_info("USB Xbox controller connected");
+                    }
+                    GamepadAction::Disconnected => {
+                        gamepad_connected_gp.set(false);
+                        gamepad_status_lbl_gp.set_text("🎮 No Controller");
+                        gamepad_status_lbl_gp.remove_css_class("gamepad-pill");
+                        gamepad_status_lbl_gp.add_css_class("dim-label");
+                        bp_hint_bar_gp.set_visible(big_picture_active_gp.get());
+                        ctx_gp.log_info("USB Xbox controller disconnected");
+                    }
+                    GamepadAction::BigPicture => {
+                        bp_btn_gp.set_active(!bp_btn_gp.is_active());
+                    }
+                    GamepadAction::Up | GamepadAction::Down | GamepadAction::Left | GamepadAction::Right => {
+                        if !in_player {
+                            let n = grid_store_gp.n_items();
+                            if n > 0 {
+                                let cols: u32 = if big_picture_active_gp.get() { 4 } else { 4 };
+                                let cur = selection_model_gp.selected();
+                                let cur_i = if cur == gtk4::INVALID_LIST_POSITION { 0 } else { cur };
+                                let next = match act {
+                                    GamepadAction::Left => cur_i.saturating_sub(1),
+                                    GamepadAction::Right => (cur_i + 1).min(n - 1),
+                                    GamepadAction::Up => cur_i.saturating_sub(cols),
+                                    GamepadAction::Down => (cur_i + cols).min(n - 1),
+                                    _ => cur_i,
+                                };
+                                selection_model_gp.set_selected(next);
+                                grid_view_gp.scroll_to(
+                                    next,
+                                    gtk4::ListScrollFlags::FOCUS | gtk4::ListScrollFlags::SELECT,
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                    GamepadAction::Select => {
+                        if in_player {
+                            mpv_gp.toggle_pause();
+                        } else {
+                            let pos = selection_model_gp.selected();
+                            let idx = if pos == gtk4::INVALID_LIST_POSITION { 0 } else { pos };
+                            if let Some(ch) = grid_store_gp
+                                .item(idx)
+                                .and_then(|o| o.downcast::<ChannelItem>().ok())
+                                .and_then(|ci| ci.channel())
+                            {
+                                play_channel_gp(ch);
+                            }
+                        }
+                    }
+                    GamepadAction::Back => {
+                        if in_player {
+                            finalize_rec_gp();
+                            mpv_gp.stop();
+                            root_stack_gp.set_visible_child_name("browse");
+                            if !big_picture_active_gp.get() {
+                                window_gp.unfullscreen();
+                            }
+                            if ctx_gp.recorder.active_count() == 0 {
+                                ctx_gp.inhibitor.release();
+                            }
+                        } else if selected_category_gp.borrow().is_some() {
+                            *selected_category_gp.borrow_mut() = None;
+                            refresh_browse_gp();
+                        } else if big_picture_active_gp.get() {
+                            bp_btn_gp.set_active(false);
+                        }
+                    }
+                    GamepadAction::Guide => {
+                        let init_cat = current_channel_gp
+                            .borrow()
+                            .as_ref()
+                            .map(|c| c.display_group.clone())
+                            .or_else(|| selected_category_gp.borrow().clone());
+                        epg_view::open_epg_guide(
+                            &window_gp,
+                            ctx_gp.clone(),
+                            init_cat,
+                            play_channel_gp.clone(),
+                            refresh_all_gp.clone(),
+                        );
+                    }
+                    GamepadAction::ActionY => {
+                        if in_player {
+                            toggle_rec_gp();
+                        } else {
+                            let pos = selection_model_gp.selected();
+                            if pos != gtk4::INVALID_LIST_POSITION {
+                                if let Some(ch) = grid_store_gp
+                                    .item(pos)
+                                    .and_then(|o| o.downcast::<ChannelItem>().ok())
+                                    .and_then(|ci| ci.channel())
+                                {
+                                    let _ = ctx_gp.db.set_channel_favorite(&ch.url, !ch.favorite);
+                                    refresh_all_gp();
+                                }
+                            }
+                        }
+                    }
+                    GamepadAction::PrevTab | GamepadAction::NextTab => {
+                        if in_player {
+                            let list = visible_channels_gp.borrow().clone();
+                            if let Some(cur) = current_channel_gp.borrow().clone() {
+                                if let Some(idx) = list.iter().position(|c| c.id == cur.id) {
+                                    let next_idx = if act == GamepadAction::PrevTab {
+                                        (idx + list.len() - 1) % list.len()
+                                    } else {
+                                        (idx + 1) % list.len()
+                                    };
+                                    play_channel_gp(list[next_idx].clone());
+                                }
+                            }
+                        } else {
+                            let cur_idx = match active_tab_gp.get() {
+                                ActiveTab::Live => 0,
+                                ActiveTab::Series => 1,
+                                ActiveTab::Movies => 2,
+                                ActiveTab::Recordings | ActiveTab::Search => 3,
+                            };
+                            let next_idx = if act == GamepadAction::PrevTab {
+                                (cur_idx + nav_tabs_gp.len() - 1) % nav_tabs_gp.len()
+                            } else {
+                                (cur_idx + 1) % nav_tabs_gp.len()
+                            };
+                            nav_tabs_gp[next_idx].emit_clicked();
+                        }
+                    }
+                    GamepadAction::ToggleInfo => {
+                        if in_player {
+                            let vis = !osd_bar_gp.is_visible();
+                            osd_bar_gp.set_visible(vis);
+                            if vis {
+                                let now = chrono::Utc::now().timestamp();
+                                osd_visible_until_gp
+                                    .set(now + ctx_gp.settings_snapshot().osd_hide_secs as i64);
+                            }
+                        } else {
+                            cat_toggle_gp.set_active(!cat_toggle_gp.is_active());
+                        }
+                    }
+                    GamepadAction::VolumeDown | GamepadAction::VolumeUp => {
+                        if in_player {
+                            let delta = if act == GamepadAction::VolumeUp { 10.0 } else { -10.0 };
+                            let new_v = (osd_vol_scale_gp.value() + delta).clamp(0.0, 200.0);
+                            osd_vol_scale_gp.set_value(new_v);
+                            osd_bar_gp.set_visible(true);
+                            let now = chrono::Utc::now().timestamp();
+                            osd_visible_until_gp
+                                .set(now + ctx_gp.settings_snapshot().osd_hide_secs as i64);
+                        }
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
     // Stop active recordings & release inhibitor cleanly on window close
     {
         let ctx = ctx.clone();
         let mpv = mpv.clone();
         let finalize_mpv_rec = finalize_mpv_rec.clone();
+        let gamepad_stop = gamepad_stop.clone();
         window.connect_close_request(move |_| {
+            gamepad_stop.store(true, Ordering::Release);
             finalize_mpv_rec();
             mpv.stop();
             ctx.recorder.stop_all(&ctx.db);

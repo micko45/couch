@@ -1,5 +1,6 @@
 pub mod db;
 pub mod epg;
+pub mod gamepad;
 pub mod logging;
 pub mod m3u;
 pub mod models;
