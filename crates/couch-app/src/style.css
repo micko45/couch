@@ -153,10 +153,12 @@
 
 .big-picture gridview > child:selected .channel-card,
 .big-picture button:focus,
-.big-picture .channel-card:focus-within {
+.big-picture .channel-card:focus-within,
+.bp-cat-focused {
     border-color: @accent_color;
     outline: 3px solid @accent_color;
     box-shadow: 0 0 18px alpha(@accent_bg_color, 0.55);
+    background-color: alpha(@accent_bg_color, 0.22);
 }
 
 .bp-hint-bar {

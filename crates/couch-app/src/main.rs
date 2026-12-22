@@ -387,11 +387,12 @@ fn build_main_window(
         item.append(&l);
         bar.append(&item);
     };
-    add_hint(&bp_hint_bar, "A", "xb-a", "Watch");
+    add_hint(&bp_hint_bar, "A", "xb-a", "Watch / Open");
     add_hint(&bp_hint_bar, "B", "xb-b", "Back");
     add_hint(&bp_hint_bar, "X", "xb-x", "EPG Guide");
     add_hint(&bp_hint_bar, "Y", "xb-y", "Favorite / Rec");
-    add_hint(&bp_hint_bar, "LB / RB", "xb-bumper", "Switch Tab / Ch");
+    add_hint(&bp_hint_bar, "LB / RB", "xb-bumper", "Tab / Ch");
+    add_hint(&bp_hint_bar, "View", "xb-bumper", "Categories");
     add_hint(&bp_hint_bar, "Start", "xb-bumper", "Big Picture");
     let bp_spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     bp_spacer.set_hexpand(true);
@@ -1864,6 +1865,8 @@ fn build_main_window(
         let refresh_all_gp = refresh_all.clone();
         let refresh_browse_gp = refresh_browse.clone();
         let cat_toggle_gp = cat_toggle_btn.clone();
+        let sidebar_list_gp = sidebar_list.clone();
+        let sidebar_scroll_gp = sidebar_scroll.clone();
         let osd_bar_gp = osd_bar.clone();
         let osd_visible_until_gp = osd_visible_until.clone();
         let osd_vol_scale_gp = osd_vol_scale.clone();
@@ -1874,6 +1877,38 @@ fn build_main_window(
             tab_recordings.clone(),
         ];
         let active_tab_gp = active_tab.clone();
+        let focus_in_categories = Rc::new(Cell::new(false));
+        let cat_focus_idx = Rc::new(Cell::new(0i32));
+
+        let highlight_sidebar_row = {
+            let sidebar_list = sidebar_list_gp.clone();
+            let sidebar_scroll = sidebar_scroll_gp.clone();
+            move |target_idx: i32, active: bool| {
+                let mut i = 0i32;
+                while let Some(row) = sidebar_list.row_at_index(i) {
+                    if active && i == target_idx {
+                        row.add_css_class("bp-cat-focused");
+                        row.grab_focus();
+                        // Scroll sidebar smoothly to keep highlighted category in view
+                        let vadj = sidebar_scroll.vadjustment();
+                        let total_rows = {
+                            let mut c = 0;
+                            while sidebar_list.row_at_index(c).is_some() {
+                                c += 1;
+                            }
+                            c.max(1) as f64
+                        };
+                        let approx_y = (i as f64 / total_rows) * vadj.upper();
+                        let target_scroll = (approx_y - vadj.page_size() * 0.4)
+                            .clamp(0.0, (vadj.upper() - vadj.page_size()).max(0.0));
+                        vadj.set_value(target_scroll);
+                    } else {
+                        row.remove_css_class("bp-cat-focused");
+                    }
+                    i += 1;
+                }
+            }
+        };
 
         glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
             while let Ok(act) = gp_rx.try_recv() {
@@ -1900,30 +1935,106 @@ fn build_main_window(
                     }
                     GamepadAction::Up | GamepadAction::Down | GamepadAction::Left | GamepadAction::Right => {
                         if !in_player {
-                            let n = grid_store_gp.n_items();
-                            if n > 0 {
+                            if focus_in_categories.get() {
+                                // Navigate the left Categories sidebar
+                                let mut row_count = 0i32;
+                                while sidebar_list_gp.row_at_index(row_count).is_some() {
+                                    row_count += 1;
+                                }
+                                if row_count > 0 {
+                                    match act {
+                                        GamepadAction::Up => {
+                                            let next = (cat_focus_idx.get() - 1).max(0);
+                                            cat_focus_idx.set(next);
+                                            highlight_sidebar_row(next, true);
+                                        }
+                                        GamepadAction::Down => {
+                                            let next = (cat_focus_idx.get() + 1).min(row_count - 1);
+                                            cat_focus_idx.set(next);
+                                            highlight_sidebar_row(next, true);
+                                        }
+                                        GamepadAction::Right => {
+                                            // Activate focused category and jump right into the Channels Grid
+                                            if let Some(row) = sidebar_list_gp.row_at_index(cat_focus_idx.get()) {
+                                                if let Some(child) = row.child() {
+                                                    if let Ok(btn) = child.clone().downcast::<gtk4::Button>() {
+                                                        btn.emit_clicked();
+                                                    } else if let Ok(bx) = child.downcast::<gtk4::Box>() {
+                                                        if let Some(first_btn) = bx.first_child().and_then(|w| w.downcast::<gtk4::Button>().ok()) {
+                                                            first_btn.emit_clicked();
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            focus_in_categories.set(false);
+                                            highlight_sidebar_row(-1, false);
+                                            if grid_store_gp.n_items() > 0 {
+                                                selection_model_gp.set_selected(0);
+                                                grid_view_gp.scroll_to(
+                                                    0,
+                                                    gtk4::ListScrollFlags::FOCUS | gtk4::ListScrollFlags::SELECT,
+                                                    None,
+                                                );
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            } else {
+                                // Navigate the Channels Grid; pressing Left from column 0 jumps into Categories!
+                                let n = grid_store_gp.n_items();
                                 let cols: u32 = if big_picture_active_gp.get() { 4 } else { 4 };
                                 let cur = selection_model_gp.selected();
                                 let cur_i = if cur == gtk4::INVALID_LIST_POSITION { 0 } else { cur };
-                                let next = match act {
-                                    GamepadAction::Left => cur_i.saturating_sub(1),
-                                    GamepadAction::Right => (cur_i + 1).min(n - 1),
-                                    GamepadAction::Up => cur_i.saturating_sub(cols),
-                                    GamepadAction::Down => (cur_i + cols).min(n - 1),
-                                    _ => cur_i,
-                                };
-                                selection_model_gp.set_selected(next);
-                                grid_view_gp.scroll_to(
-                                    next,
-                                    gtk4::ListScrollFlags::FOCUS | gtk4::ListScrollFlags::SELECT,
-                                    None,
-                                );
+
+                                if act == GamepadAction::Left && (n == 0 || cur_i % cols == 0) {
+                                    cat_toggle_gp.set_active(true);
+                                    focus_in_categories.set(true);
+                                    highlight_sidebar_row(cat_focus_idx.get(), true);
+                                } else if n > 0 {
+                                    let next = match act {
+                                        GamepadAction::Left => cur_i.saturating_sub(1),
+                                        GamepadAction::Right => (cur_i + 1).min(n - 1),
+                                        GamepadAction::Up => cur_i.saturating_sub(cols),
+                                        GamepadAction::Down => (cur_i + cols).min(n - 1),
+                                        _ => cur_i,
+                                    };
+                                    selection_model_gp.set_selected(next);
+                                    grid_view_gp.scroll_to(
+                                        next,
+                                        gtk4::ListScrollFlags::FOCUS | gtk4::ListScrollFlags::SELECT,
+                                        None,
+                                    );
+                                }
                             }
                         }
                     }
                     GamepadAction::Select => {
                         if in_player {
                             mpv_gp.toggle_pause();
+                        } else if focus_in_categories.get() {
+                            // Select the highlighted category and move focus into its channels
+                            if let Some(row) = sidebar_list_gp.row_at_index(cat_focus_idx.get()) {
+                                if let Some(child) = row.child() {
+                                    if let Ok(btn) = child.clone().downcast::<gtk4::Button>() {
+                                        btn.emit_clicked();
+                                    } else if let Ok(bx) = child.downcast::<gtk4::Box>() {
+                                        if let Some(first_btn) = bx.first_child().and_then(|w| w.downcast::<gtk4::Button>().ok()) {
+                                            first_btn.emit_clicked();
+                                        }
+                                    }
+                                }
+                            }
+                            focus_in_categories.set(false);
+                            highlight_sidebar_row(-1, false);
+                            if grid_store_gp.n_items() > 0 {
+                                selection_model_gp.set_selected(0);
+                                grid_view_gp.scroll_to(
+                                    0,
+                                    gtk4::ListScrollFlags::FOCUS | gtk4::ListScrollFlags::SELECT,
+                                    None,
+                                );
+                            }
                         } else {
                             let pos = selection_model_gp.selected();
                             let idx = if pos == gtk4::INVALID_LIST_POSITION { 0 } else { pos };
@@ -1947,6 +2058,10 @@ fn build_main_window(
                             if ctx_gp.recorder.active_count() == 0 {
                                 ctx_gp.inhibitor.release();
                             }
+                        } else if focus_in_categories.get() {
+                            focus_in_categories.set(false);
+                            highlight_sidebar_row(-1, false);
+                            grid_view_gp.grab_focus();
                         } else if selected_category_gp.borrow().is_some() {
                             *selected_category_gp.borrow_mut() = None;
                             refresh_browse_gp();
@@ -2023,7 +2138,17 @@ fn build_main_window(
                                     .set(now + ctx_gp.settings_snapshot().osd_hide_secs as i64);
                             }
                         } else {
-                            cat_toggle_gp.set_active(!cat_toggle_gp.is_active());
+                            // Jump straight into/out of Categories sidebar with the View button
+                            let entering = !focus_in_categories.get();
+                            if entering {
+                                cat_toggle_gp.set_active(true);
+                                focus_in_categories.set(true);
+                                highlight_sidebar_row(cat_focus_idx.get(), true);
+                            } else {
+                                focus_in_categories.set(false);
+                                highlight_sidebar_row(-1, false);
+                                grid_view_gp.grab_focus();
+                            }
                         }
                     }
                     GamepadAction::VolumeDown | GamepadAction::VolumeUp => {
